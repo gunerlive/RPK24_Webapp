@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+*.sql
+*.pem
+*.key
+*.p12
+*.pfx
+/uploads/
+/data/
+/backups/
+__pycache__/
