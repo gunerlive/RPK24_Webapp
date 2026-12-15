@@ -81,6 +81,22 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except ssl.SSLCertVerificationError as exc:
+        code = exc.verify_code
+        reasons = {
+            9: "Certificate is not yet valid.",
+            10: "Certificate has expired.",
+            18: "Self-signed certificate.",
+            19: "Self-signed certificate in chain.",
+            20: "Unable to get local issuer certificate.",
+            21: "Unable to verify the first certificate.",
+            62: "Hostname mismatch: use the verified FTP server hostname.",
+            64: "IP address mismatch: use the verified FTP server hostname.",
+        }
+        print("TLS certificate verification failed (code " + str(code) + ").", file=sys.stderr)
+        print(reasons.get(code, "Certificate validation failed; contact the hosting provider."), file=sys.stderr)
+        print("No credentials are sent on a control connection with failed TLS verification. TLS verification remains enabled.", file=sys.stderr)
+        sys.exit(1)
     except Exception as exc:
         print("Deployment stopped: " + type(exc).__name__, file=sys.stderr)
         sys.exit(1)
