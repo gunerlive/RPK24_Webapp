@@ -5,6 +5,7 @@ import io
 import os
 import re
 import ssl
+import socket
 import sys
 import urllib.request
 import urllib.parse
@@ -15,6 +16,43 @@ MARKER_FILE = "rpk24-staging-target.txt"
 TARGET = "rpk24-deploy-probe.php"
 SIGNATURE = b"RPK24_WEBAPP_STAGING_PROBE"
 CONTEXT = ssl.create_default_context()
+
+class StagingFTP_TLS(ftplib.FTP_TLS):
+    """Keep passive data traffic on the authenticated server with TLS."""
+    trust_server_pasv_ipv4_address = False
+
+    def makepasv(self):
+        peer = self.sock.getpeername()
+        print("Negotiating EPSV passive data endpoint.", flush=True)
+        try:
+            response = self.sendcmd("EPSV")
+        except ftplib.error_perm as exc:
+            if self.af != socket.AF_INET or str(exc)[:3] not in ("500", "501", "502", "504", "522"):
+                raise
+            print("EPSV unsupported; using PASV on control peer address.", flush=True)
+            _, port = ftplib.parse227(self.sendcmd("PASV"))
+            return peer[0], port
+        return ftplib.parse229(response, peer)
+
+    def ntransfercmd(self, cmd, rest=None):
+        if not self.passiveserver or not self._prot_p:
+            raise RuntimeError("Only protected passive transfers are allowed")
+        operation = cmd.split(" ", 1)[0]
+        print("Opening passive data connection for " + operation + ".", flush=True)
+        try:
+            conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
+        except ftplib.all_errors:
+            print("Data endpoint or transfer command failed before data TLS.", flush=True)
+            raise
+        print("Data TCP connection and transfer command accepted; negotiating data TLS.", flush=True)
+        try:
+            secured = self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session)
+        except BaseException:
+            conn.close()
+            print("Protected data TLS handshake failed.", flush=True)
+            raise
+        print("Data TLS established; session reused: " + str(secured.session_reused), flush=True)
+        return secured, size
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -51,11 +89,11 @@ def main():
     if directory not in (".", "public_html"):
         raise ValueError("STAGING_FTPS_DIRECTORY must be . or public_html")
     print("HTTPS staging marker verified; connecting via explicit FTPS.", flush=True)
-    with ftplib.FTP_TLS(context=CONTEXT, timeout=30) as ftp:
+    with StagingFTP_TLS(context=CONTEXT, timeout=30) as ftp:
         ftp.connect(os.environ["STAGING_FTPS_HOST"], int(port_text))
         print("FTP control connection established; negotiating TLS.", flush=True)
         ftp.auth()
-        print("TLS established; authenticating.", flush=True)
+        print("TLS established (" + str(ftp.sock.version()) + "); authenticating.", flush=True)
         ftp.login(os.environ["STAGING_FTPS_USERNAME"], os.environ["STAGING_FTPS_PASSWORD"])
         ftp.prot_p()
         ftp.set_pasv(True)
@@ -65,6 +103,13 @@ def main():
             ftp.cwd("public_html")
         else:
             print("Using FTP account login directory.", flush=True)
+        if mode == "check":
+            try:
+                ftp.voidcmd("TYPE I")
+                if ftp.size(MARKER_FILE) is not None:
+                    print("Marker visible through control-channel SIZE.", flush=True)
+            except (ftplib.error_perm, ftplib.error_temp, ftplib.error_reply):
+                print("Marker SIZE unavailable (missing, denied, or unsupported).", flush=True)
         try:
             marker = read_ftp(ftp, MARKER_FILE).strip()
         except (ftplib.error_perm, ftplib.error_temp) as exc:
