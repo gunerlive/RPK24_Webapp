@@ -1,0 +1,319 @@
+"""Release-based deployment scoped to /Auto_Web on the verified staging site."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import sys
+import uuid
+import ftplib
+import ssl
+
+PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT.parent / "scripts"))
+from deploy_staging import StagingFTP_TLS, CONTEXT, MARKER, MARKER_FILE, get_https
+
+ORIGIN = "https://gpt.kruguner.com"
+ROOT = "Auto_Web"
+OWNER = "_auto_web_owner.txt"
+OWNER_BYTES = b"RPK24_AUTO_WEB_STAGING_V1\n"
+POINTER = "current.txt"
+MANIFEST = "manifest.json"
+MAX_FILE = 5 * 1024 * 1024
+MAX_TOTAL = 30 * 1024 * 1024
+MAX_COUNT = 200
+EXTENSIONS = {".php", ".html", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2", ".txt", ".json"}
+RESERVED = {MANIFEST, "release.json", OWNER, POINTER}
+
+def log(message):
+    print(message, flush=True)
+
+def sha_ok(value):
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError("Expected a full 40-character lowercase commit SHA")
+    return value
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+def safe_path(name):
+    parts = name.split("/")
+    if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", part) or part.endswith(".") for part in parts):
+        raise ValueError("Invalid public path")
+    if any(part.lower() in {"data", "uploads", "backups", "secrets", "config", "node_modules", "vendor"} for part in parts):
+        raise ValueError("Runtime data and private directories are not deployable")
+    if PurePosixPath(name).suffix.lower() not in EXTENSIONS:
+        raise ValueError("Unsupported public file type")
+    if parts[-1].lower() in RESERVED:
+        raise ValueError("Reserved release filename")
+    return name
+
+def build_release(sha, source=None):
+    sha_ok(sha)
+    source = Path(source) if source is not None else PROJECT / "public"
+    files = {}
+    total = 0
+    for path in sorted(source.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("Symlinks are not deployable")
+        if path.is_dir():
+            continue
+        name = safe_path(path.relative_to(source).as_posix())
+        if not path.is_file() or path.stat().st_size > MAX_FILE:
+            raise ValueError("Invalid or oversized public file")
+        data = path.read_bytes()
+        total += len(data)
+        files[name] = data
+        if len(files) > MAX_COUNT or total > MAX_TOTAL:
+            raise ValueError("Release exceeds size or file count limit")
+    if "index.php" not in files:
+        raise ValueError("public/index.php is required")
+    files["release.json"] = json_bytes({"sha": sha, "schema": 1})
+    manifest = json_bytes({"sha": sha, "files": {n: digest(d) for n, d in files.items()}})
+    return files, manifest
+
+def ftp_read(ftp, name):
+    out = io.BytesIO()
+    def append(chunk):
+        if out.tell() + len(chunk) > MAX_FILE:
+            raise ValueError("Remote file too large")
+        out.write(chunk)
+    ftp.retrbinary("RETR " + name, append)
+    return out.getvalue()
+
+def names(ftp):
+    return {n.rstrip("/").rsplit("/", 1)[-1] for n in ftp.nlst()}
+
+def put_atomic(ftp, name, data):
+    """Never delete the existing target; require server-side rename."""
+    temp = "aw-tmp-" + uuid.uuid4().hex + ".tmp"
+    parent = name.rpartition("/")[0]
+    if parent:
+        temp = parent + "/" + temp
+    ftp.storbinary("STOR " + temp, io.BytesIO(data))
+    if ftp_read(ftp, temp) != data:
+        raise RuntimeError("Temporary upload failed byte verification")
+    ftp.rename(temp, name)
+    if ftp_read(ftp, name) != data:
+        raise RuntimeError("Renamed file failed byte verification")
+
+def verify_marker(ftp):
+    if ftp_read(ftp, MARKER_FILE).strip() != MARKER:
+        raise RuntimeError("Staging marker mismatch; no deployment")
+
+def select_root(ftp, create):
+    root_names = names(ftp)
+    if ROOT not in root_names:
+        if not create:
+            log("Auto_Web not created yet; staging root verified, no writes.")
+            return False
+        ftp.mkd(ROOT)
+        ftp.cwd(ROOT)
+        put_atomic(ftp, OWNER, OWNER_BYTES)
+        ftp.mkd("releases")
+    else:
+        ftp.cwd(ROOT)
+        if ftp_read(ftp, OWNER) != OWNER_BYTES:
+            raise RuntimeError("Existing Auto_Web is not owned by this deployment; stop")
+        if "releases" not in names(ftp):
+            raise RuntimeError("Incomplete Auto_Web root; review in DirectAdmin")
+    return True
+
+def read_pointer(ftp):
+    if POINTER not in names(ftp):
+        return None
+    return sha_ok(ftp_read(ftp, POINTER).decode("ascii").strip())
+
+def verify_loader(ftp, create=False):
+    expected = (PROJECT / "bootstrap" / "index.php").read_bytes()
+    if "index.php" not in names(ftp):
+        if create:
+            put_atomic(ftp, "index.php", expected)
+        return False
+    if ftp_read(ftp, "index.php") != expected:
+        raise RuntimeError("Bootstrap differs; manual reviewed migration required")
+    return True
+
+def release_prefix(sha):
+    return "releases/" + sha_ok(sha)
+
+def verify_release(ftp, sha, expected=None):
+    prefix = release_prefix(sha)
+    raw = ftp_read(ftp, prefix + "/" + MANIFEST)
+    if expected is not None and raw != expected:
+        raise RuntimeError("Existing release manifest differs; immutable release protected")
+    meta = json.loads(raw)
+    entries = meta.get("files")
+    if meta.get("sha") != sha or not isinstance(entries, dict) or not 2 <= len(entries) <= MAX_COUNT + 1:
+        raise RuntimeError("Invalid release manifest")
+    if "index.php" not in entries or "release.json" not in entries:
+        raise RuntimeError("Incomplete release")
+    total = 0
+    for name, expected_hash in entries.items():
+        if name != "release.json":
+            safe_path(name)
+        if not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
+            raise RuntimeError("Invalid file hash")
+        data = ftp_read(ftp, prefix + "/" + name)
+        total += len(data)
+        if total > MAX_TOTAL + 1024 or digest(data) != expected_hash:
+            raise RuntimeError("Remote release integrity check failed")
+        if name == "release.json" and json.loads(data).get("sha") != sha:
+            raise RuntimeError("Release metadata mismatch")
+
+def publish_release(ftp, sha, files, manifest):
+    prefix = release_prefix(sha)
+    try:
+        ftp.mkd(prefix)
+    except ftplib.error_perm as exc:
+        if not str(exc).startswith("550"):
+            raise
+        # Existing releases are immutable, including incomplete releases.
+        verify_release(ftp, sha, manifest)
+        log("Existing release verified; no files overwritten.")
+        return
+    dirs = set()
+    for name in sorted(files):
+        parts = name.split("/")
+        for count in range(1, len(parts)):
+            folder = prefix + "/" + "/".join(parts[:count])
+            if folder not in dirs:
+                ftp.mkd(folder)
+                dirs.add(folder)
+        put_atomic(ftp, prefix + "/" + name, files[name])
+    put_atomic(ftp, prefix + "/" + MANIFEST, manifest)
+    verify_release(ftp, sha, manifest)
+    log("Release uploaded and verified: " + sha)
+
+def health(sha, active=False):
+    path = ROOT + "/?health=1" if active else ROOT + "/" + release_prefix(sha) + "/index.php?health=1"
+    response = json.loads(get_https(ORIGIN, path + "&nonce=" + uuid.uuid4().hex))
+    if response.get("status") != "ok" or response.get("sha") != sha:
+        raise RuntimeError("HTTPS health check failed")
+
+def verify_assets(sha, manifest):
+    entries = json.loads(manifest)["files"]
+    # Verify text and binary static assets by content hash through HTTPS.
+    # get_https is limited to 64 KiB, so use FTP integrity for larger assets.
+    for name in sorted(entries):
+        if not name.startswith("assets/") or name.endswith(".php"):
+            continue
+        data = get_https(ORIGIN, ROOT + "/" + release_prefix(sha) + "/" + name + "?sha=" + sha)
+        if len(data) < 65536 and digest(data) != entries[name]:
+            raise RuntimeError("HTTPS asset integrity check failed")
+
+def activate(ftp, target):
+    previous = read_pointer(ftp)
+    if previous == target:
+        health(target, active=True)
+        log("Target already active: " + target)
+        return
+    if previous:
+        verify_release(ftp, previous)
+        health(previous)
+    try:
+        put_atomic(ftp, POINTER, (target + "\n").encode())
+        health(target, active=True)
+    except Exception:
+        log("Activation failed; attempting to restore prior verified pointer if changed.")
+        if previous:
+            try:
+                observed = read_pointer(ftp)
+                if observed == target:
+                    put_atomic(ftp, POINTER, (previous + "\n").encode())
+                    health(previous, active=True)
+                    log("Previous release restored: " + previous)
+                elif observed == previous:
+                    log("Previous pointer unchanged.")
+                else:
+                    log("Pointer state unexpected; manual recovery required.")
+            except Exception:
+                log("Could not confirm restoration; manual recovery required.")
+        else:
+            log("No previous release exists; inspect first deployment manually.")
+        raise
+    log("ACTIVE RELEASE: " + target)
+    if previous:
+        log("PREVIOUS RELEASE: " + previous)
+
+def main():
+    mode = sys.argv[1]
+    if mode not in {"check", "deploy", "rollback"}:
+        raise ValueError("Unknown mode")
+    if os.environ.get("STAGING_URL", "").rstrip("/") != ORIGIN:
+        raise RuntimeError("Target is not the approved staging origin")
+    if get_https(ORIGIN, MARKER_FILE).strip() != MARKER:
+        raise RuntimeError("HTTPS staging marker mismatch")
+    directory = os.environ.get("STAGING_FTPS_DIRECTORY", "").strip() or "."
+    if directory not in (".", "public_html"):
+        raise ValueError("Unexpected staging directory")
+    port = int(os.environ["STAGING_FTPS_PORT"])
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid FTPS port")
+    sha = sha_ok(os.environ["GITHUB_SHA"])
+    target = sha_ok(os.environ.get("ROLLBACK_SHA", "")) if mode == "rollback" else sha
+    files, manifest = build_release(sha) if mode == "deploy" else (None, None)
+    with StagingFTP_TLS(context=CONTEXT, timeout=30) as ftp:
+        ftp.connect(os.environ["STAGING_FTPS_HOST"], port)
+        ftp.auth()
+        ftp.login(os.environ["STAGING_FTPS_USERNAME"], os.environ["STAGING_FTPS_PASSWORD"])
+        ftp.prot_p()
+        ftp.set_pasv(True)
+        if directory != ".":
+            ftp.cwd(directory)
+        verify_marker(ftp)
+        log("Verified staging over HTTPS and protected FTPS.")
+        if not select_root(ftp, create=(mode == "deploy")):
+            if mode == "rollback":
+                raise RuntimeError("No releases to roll back to")
+            return
+        if mode == "check":
+            exists = verify_loader(ftp)
+            active = read_pointer(ftp)
+            if active:
+                if not exists:
+                    raise RuntimeError("Active release has no bootstrap")
+                verify_release(ftp, active)
+                health(active, active=True)
+                log("ACTIVE RELEASE: " + active)
+            log("Auto_Web check complete; no writes.")
+            return
+        # Check ownership and bootstrap before creating or activating releases.
+        loader_exists = verify_loader(ftp)
+        current = read_pointer(ftp)
+        if current and not loader_exists:
+            raise RuntimeError("Active release has no bootstrap")
+        if mode == "deploy":
+            publish_release(ftp, target, files, manifest)
+            health(target)
+            verify_assets(target, manifest)
+            if not loader_exists:
+                verify_loader(ftp, create=True)
+        else:
+            if not loader_exists or not current:
+                raise RuntimeError("No active release to roll back from")
+            verify_release(ftp, target)
+            health(target)
+        activate(ftp, target)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ftplib.error_perm, ftplib.error_temp) as exc:
+        log("FTP operation failed: " + str(exc)[:3] + "; no delete fallback.")
+        sys.exit(1)
+    except ssl.SSLCertVerificationError as exc:
+        log("TLS verification failed: code " + str(exc.verify_code))
+        sys.exit(1)
+    except Exception as exc:
+        log("Auto_Web stopped: " + type(exc).__name__)
+        # Only print locally defined, non-secret safety errors.
+        if isinstance(exc, (RuntimeError, ValueError)) and not isinstance(exc, (UnicodeError, json.JSONDecodeError)):
+            msg = str(exc)
+            if re.fullmatch(r"[A-Za-z0-9 .;:,_/-]{1,180}", msg) and not any(v and v in msg for v in (os.environ.get("STAGING_FTPS_PASSWORD"), os.environ.get("STAGING_FTPS_USERNAME"))):
+                log(msg)
+        sys.exit(1)

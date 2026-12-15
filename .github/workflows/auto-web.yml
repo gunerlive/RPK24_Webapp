@@ -1,0 +1,65 @@
+name: Auto_Web CI and Staging Release
+on:
+  pull_request:
+    paths:
+      - 'Auto_Web/**'
+      - 'scripts/deploy_staging.py'
+      - '.github/workflows/auto-web.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Auto_Web/**'
+      - 'scripts/deploy_staging.py'
+      - '.github/workflows/auto-web.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check (read-only), deploy, or rollback'
+        type: choice
+        options: [check, deploy, rollback]
+        default: check
+      rollback_sha:
+        description: 'Full SHA of an existing release (rollback only)'
+        type: string
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: rpk24-staging-ftps
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Lint and test
+        run: |
+          python3 -m py_compile Auto_Web/scripts/deploy.py scripts/deploy_staging.py
+          find Auto_Web/public Auto_Web/bootstrap -type f -name '*.php' -print0 | xargs -0 -r -n1 php -l
+          node --check Auto_Web/public/assets/app.js
+          python3 -m unittest discover -s Auto_Web/tests -v
+  release:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.AUTO_WEB_AUTO_DEPLOY == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Staging release operation
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL }}
+          STAGING_FTPS_PORT: ${{ vars.STAGING_FTPS_PORT }}
+          STAGING_FTPS_DIRECTORY: ${{ vars.STAGING_FTPS_DIRECTORY }}
+          STAGING_FTPS_HOST: ${{ secrets.STAGING_FTPS_HOST }}
+          STAGING_FTPS_USERNAME: ${{ secrets.STAGING_FTPS_USERNAME }}
+          STAGING_FTPS_PASSWORD: ${{ secrets.STAGING_FTPS_PASSWORD }}
+          MODE: ${{ github.event_name == 'push' && 'deploy' || inputs.mode }}
+          ROLLBACK_SHA: ${{ inputs.rollback_sha }}
+        run: python3 Auto_Web/scripts/deploy.py "$MODE"
