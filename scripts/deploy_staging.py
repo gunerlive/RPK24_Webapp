@@ -44,12 +44,19 @@ def main():
         raise ValueError("Invalid commit SHA")
     if get_https(base, MARKER_FILE).strip() != MARKER:
         raise RuntimeError("HTTPS staging marker mismatch")
+    port_text = os.environ.get("STAGING_FTPS_PORT", "")
+    if not port_text.isascii() or not port_text.isdecimal() or not 1 <= int(port_text) <= 65535:
+        raise ValueError("Set STAGING_FTPS_PORT to the confirmed explicit FTPS port")
+    print("HTTPS staging marker verified; connecting via explicit FTPS.", flush=True)
     with ftplib.FTP_TLS(context=CONTEXT, timeout=30) as ftp:
-        ftp.connect(os.environ["STAGING_FTPS_HOST"], 21)
+        ftp.connect(os.environ["STAGING_FTPS_HOST"], int(port_text))
+        print("FTP control connection established; negotiating TLS.", flush=True)
         ftp.auth()
+        print("TLS established; authenticating.", flush=True)
         ftp.login(os.environ["STAGING_FTPS_USERNAME"], os.environ["STAGING_FTPS_PASSWORD"])
         ftp.prot_p()
         ftp.set_pasv(True)
+        print("FTPS authenticated; checking staging marker.", flush=True)
         if read_ftp(ftp, MARKER_FILE).strip() != MARKER:
             raise RuntimeError("FTPS staging marker mismatch")
         if mode == "check":
