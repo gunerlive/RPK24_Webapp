@@ -57,7 +57,12 @@ def main():
         ftp.prot_p()
         ftp.set_pasv(True)
         print("FTPS authenticated; checking staging marker.", flush=True)
-        if read_ftp(ftp, MARKER_FILE).strip() != MARKER:
+        try:
+            marker = read_ftp(ftp, MARKER_FILE).strip()
+        except (ftplib.error_perm, ftplib.error_temp) as exc:
+            print("FTPS marker RETR failed; no upload attempted.", file=sys.stderr, flush=True)
+            raise
+        if marker != MARKER:
             raise RuntimeError("FTPS staging marker mismatch")
         if mode == "check":
             print("Staging marker verified via HTTPS and FTPS; no writes.")
@@ -96,6 +101,22 @@ if __name__ == "__main__":
         print("TLS certificate verification failed (code " + str(code) + ").", file=sys.stderr)
         print(reasons.get(code, "Certificate validation failed; contact the hosting provider."), file=sys.stderr)
         print("No credentials are sent on a control connection with failed TLS verification. TLS verification remains enabled.", file=sys.stderr)
+        sys.exit(1)
+    except (ftplib.error_perm, ftplib.error_temp) as exc:
+        reply = str(exc)
+        match = re.match(r"^([45][0-9]{2})(?:[ -]|$)", reply)
+        code = match.group(1) if match else "unknown"
+        print("FTP server reply code: " + code, file=sys.stderr)
+        if "reuse" in reply.lower() or "resum" in reply.lower():
+            print("Server requires TLS session reuse/resumption on the protected data channel.", file=sys.stderr)
+        elif code == "550":
+            print("File unavailable or access denied. Check the dedicated FTP account root and marker read permissions.", file=sys.stderr)
+        elif code in ("425", "426", "522", "534"):
+            print("Protected data transfer failed. Check passive FTPS and server data-channel requirements.", file=sys.stderr)
+        elif code == "530":
+            print("FTP authentication or account access rejected.", file=sys.stderr)
+        else:
+            print("Contact the hosting provider with this FTP reply code.", file=sys.stderr)
         sys.exit(1)
     except Exception as exc:
         print("Deployment stopped: " + type(exc).__name__, file=sys.stderr)
