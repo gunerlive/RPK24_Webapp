@@ -36,6 +36,7 @@ jobs:
       - name: Verify or deploy staging only
         env:
           STAGING_URL: ${{ vars.STAGING_URL }}
+          STAGING_FTPS_PORT: ${{ vars.STAGING_FTPS_PORT }}
           STAGING_FTPS_HOST: ${{ secrets.STAGING_FTPS_HOST }}
           STAGING_FTPS_USERNAME: ${{ secrets.STAGING_FTPS_USERNAME }}
           STAGING_FTPS_PASSWORD: ${{ secrets.STAGING_FTPS_PASSWORD }}
