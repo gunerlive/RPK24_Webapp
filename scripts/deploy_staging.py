@@ -1,0 +1,79 @@
+"""Deploy only the staging probe; no recursive sync or deletion."""
+import ftplib
+import hashlib
+import io
+import os
+import re
+import ssl
+import sys
+import urllib.request
+import urllib.parse
+import uuid
+
+MARKER = b"RPK24_WEBAPP_STAGING_ONLY"
+MARKER_FILE = "rpk24-staging-target.txt"
+TARGET = "rpk24-deploy-probe.php"
+SIGNATURE = b"RPK24_WEBAPP_STAGING_PROBE"
+CONTEXT = ssl.create_default_context()
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RuntimeError("Unexpected HTTP redirect")
+
+def get_https(base, name):
+    url = base + "/" + name
+    opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=CONTEXT))
+    with opener.open(url, timeout=20) as response:
+        return response.read(65536)
+
+def read_ftp(ftp, name):
+    out = io.BytesIO()
+    ftp.retrbinary("RETR " + name, out.write)
+    return out.getvalue()
+
+def main():
+    mode = sys.argv[1]
+    if mode not in ("check", "deploy"):
+        raise ValueError("Invalid mode")
+    base = os.environ["STAGING_URL"].rstrip("/")
+    parsed = urllib.parse.urlsplit(base)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+        raise ValueError("STAGING_URL must be an HTTPS origin")
+    sha = os.environ["GITHUB_SHA"]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("Invalid commit SHA")
+    if get_https(base, MARKER_FILE).strip() != MARKER:
+        raise RuntimeError("HTTPS staging marker mismatch")
+    with ftplib.FTP_TLS(context=CONTEXT, timeout=30) as ftp:
+        ftp.connect(os.environ["STAGING_FTPS_HOST"], 21)
+        ftp.auth()
+        ftp.login(os.environ["STAGING_FTPS_USERNAME"], os.environ["STAGING_FTPS_PASSWORD"])
+        ftp.prot_p()
+        ftp.set_pasv(True)
+        if read_ftp(ftp, MARKER_FILE).strip() != MARKER:
+            raise RuntimeError("FTPS staging marker mismatch")
+        if mode == "check":
+            print("Staging marker verified via HTTPS and FTPS; no writes.")
+            return
+        names = {name.rsplit("/", 1)[-1] for name in ftp.nlst()}
+        if TARGET in names and SIGNATURE not in read_ftp(ftp, TARGET):
+            raise RuntimeError("Existing target is not an owned probe")
+        payload = open("public/" + TARGET, "rb").read().replace(b"__COMMIT_SHA__", sha.encode())
+        if SIGNATURE not in payload:
+            raise RuntimeError("Invalid probe source")
+        temporary = "rpk24-deploy-" + uuid.uuid4().hex + ".tmp"
+        ftp.storbinary("STOR " + temporary, io.BytesIO(payload))
+        if hashlib.sha256(read_ftp(ftp, temporary)).digest() != hashlib.sha256(payload).digest():
+            raise RuntimeError("Uploaded file checksum mismatch")
+        ftp.rename(temporary, TARGET)
+    response = get_https(base, TARGET + "?commit=" + sha)
+    if SIGNATURE not in response or sha.encode() not in response or b"<?php" in response:
+        raise RuntimeError("HTTPS probe verification failed")
+    print("Staging deployment verified: " + sha)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print("Deployment stopped: " + type(exc).__name__, file=sys.stderr)
+        sys.exit(1)
