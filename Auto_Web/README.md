@@ -20,14 +20,16 @@ Auto_Web/
     index.php
     assets/app.css
     assets/app.js
+    assets/core.js
   bootstrap/index.php # entrypoint คงที่
   scripts/deploy.py  # release orchestration
   tests/test_deploy.py
+  tests/test_workspace.cjs
   README.md
 .github/workflows/auto-web.yml
 ```
 
-ChatGPT ทำหน้าที่พัฒนาโค้ดผ่าน GitHub connector; หน้าเว็บเป็น dashboard แบบอ่านอย่างเดียว ไม่ใช่ AI agent ที่มี API key ใน browser หรือ shell บน Hosting. สามารถเพิ่มหน้าและ assets ใน public/ โดยรักษา health contract (`?health=1` ส่ง JSON status=ok และ sha จาก release.json), ใช้ path assets ที่อ้าง release SHA, ไม่ใส่ข้อมูลจริงหรือ secret ใน public/. ควร review diff และใช้ Pull Request สำหรับงานที่มีความเสี่ยง. Workflow ตรวจ PHP/Python/JS และทดสอบ local HTTP ก่อนส่งไฟล์; PR จะไม่รับ secrets หรือ deploy.
+ChatGPT ทำหน้าที่พัฒนาโค้ดผ่าน GitHub connector; หน้าเว็บเป็น dashboard จัดการโครงการและงานแบบ localStorage และอ่านสถานะ GitHub/Release ไม่ใช่ AI agent ที่มี API key ใน browser หรือ shell บน Hosting. สามารถเพิ่มหน้าและ assets ใน public/ โดยรักษา health contract (`?health=1` ส่ง JSON status=ok และ sha จาก release.json), ใช้ path assets ที่อ้าง release SHA, ไม่ใส่ข้อมูลจริงหรือ secret ใน public/. ควร review diff และใช้ Pull Request สำหรับงานที่มีความเสี่ยง. Workflow ตรวจ PHP/Python/JS และทดสอบ local HTTP ก่อนส่งไฟล์; PR จะไม่รับ secrets หรือ deploy.
 
 ## การจัดเก็บเวอร์ชัน
 
@@ -62,3 +64,12 @@ public_html/Auto_Web/
 ## การรักษาความปลอดภัย
 
 ตั้ง Environment branch restriction เป็น main, เก็บ secrets ใน staging เท่านั้น, ไม่เปิด auto deploy ก่อน check/deploy/rollback ผ่าน. ไม่ส่งรหัสผ่านผ่านแชต; หากเคยเปิดเผยให้เปลี่ยนใหม่ รวมถึงออกใบรับรองและ private key ใหม่และเพิกถอนใบรับรองที่ key เคยเปิดเผย.
+
+## Dashboard V2.0
+
+- เพิ่ม/แก้ไข/ลบโครงการ จัดสถานะ ค้นหา งานย่อย และความคืบหน้าในเบราว์เซอร์ (ไม่ลบ Repo หรือ Hosting).
+- สร้าง Prompt จากโครงการและงานค้าง คัดลอกไป ChatGPT. ไม่มี AI API หรือ server-side command endpoint.
+- ดึง workflow runs จาก GitHub Public API เมื่อกดเท่านั้น ไม่ใช้ token; private repo ต้องเปิดใน GitHub โดยตรง และมี rate limit.
+- แสดง release metadata บน Hosting (ไม่ใช่ประวัติการ activate ที่ยืนยันแล้ว) พร้อม SHA เพื่อใช้ rollback ผ่าน Actions.
+- Export/import JSON ในเครื่อง; import แทนที่รายการเดิมหลังยืนยัน. ไม่ sync ข้ามอุปกรณ์ ไม่ใช่ฐานข้อมูลหรือระบบ Login. localStorage อาจถูกอ่านโดย script อื่นบน origin เดียวกัน จึงห้ามใส่ข้อมูลลับหรือข้อมูลนักเรียน.
+- ทดสอบ model: `node --test Auto_Web/tests/test_workspace.cjs`. Bootstrap และ FTPS deployment engine เดิมไม่เปลี่ยน.
