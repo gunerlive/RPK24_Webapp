@@ -6,6 +6,7 @@
     {id:"project-rpk24",name:"ProjectRPK24",repo:"gunerlive/ProjectRPK24",url:"",status:"planned",description:"โครงการแอปพลิเคชัน RPK24",tasks:[]}
   ]};
   let state={schema:1,projects:[]},storageOK=false,selected="",runEpoch=0,revision=0,busy=false,loaded=false,legacy=null;
+  try {const initial=JSON.parse(document.getElementById("workspace-initial").content.textContent);if(initial){state=C.validate(initial.workspace);revision=initial.revision;loaded=true;storageOK=true;}}catch(_){}
   const csrf=document.querySelector('meta[name="aw-csrf"]').content;
   function message(text){$("notice").hidden=false;$("notice").textContent=text;}
   try{const raw=localStorage.getItem(KEY);if(raw!==null)legacy=C.validate(JSON.parse(raw));}catch(_){message("อ่านข้อมูลเดิมไม่ได้ ยังไม่ได้แก้ไขหรือลบข้อมูลเดิม");}
@@ -14,11 +15,13 @@
     if(!legacy)return;
     $("migration-detail").textContent=revision===0?"พบ "+legacy.projects.length+" โครงการเดิม":"Hosting มีข้อมูลแล้ว สำรองข้อมูลเดิมหรือนำเข้าผ่าน Backup หลังยืนยัน";
     $("migrate-old").disabled=!loaded||revision!==0||busy;
+    $("merge-old").hidden=revision===0;
+    $("merge-old").disabled=!loaded||busy;
     $("clear-old").hidden=!loaded||revision===0;
   }
   function sync(text){$("sync-state").textContent=text;}
   async function request(method,data){
-    const options={method,credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"},signal:AbortSignal.timeout(25000)};
+    const options={method,credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json"},...(typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function"?{signal:AbortSignal.timeout(25000)}:{})};
     if(method==="POST"){options.headers["Content-Type"]="application/json";options.headers["X-AW-CSRF"]=csrf;options.body=JSON.stringify(data);}
     const r=await fetch("/Auto_Web/?api=workspace",options);const j=await r.json();
     if(!r.ok)throw Error(j.error||"HTTP "+r.status);
@@ -45,6 +48,7 @@
   function download(value,name){const a=document.createElement("a"),u=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:"application/json"}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
   $("sync-reload").addEventListener("click",load);
   $("migrate-old").addEventListener("click",async()=>{if(legacy&&loaded&&!busy&&revision===0&&confirm("นำเข้าข้อมูลเดิมสู่ Hosting? สำเนาเดิมจะยังอยู่")){if(await persist(legacy))message("นำเข้าข้อมูลเดิมสำเร็จ");}});
+  $("merge-old").addEventListener("click",async()=>{if(!legacy||!loaded||busy)return;const ids=new Set(state.projects.map(p=>p.id));const extra=legacy.projects.filter(p=>!ids.has(p.id));if(!extra.length){message("ไม่มีโครงการใหม่ที่ต้องรวม รายการ ID ซ้ำจะไม่ถูกเขียนทับ กรุณาสำรองข้อมูลเดิมเพื่อเปรียบเทียบ");return;}if(state.projects.length+extra.length>100){message("จำนวนโครงการเกิน 100");return;}if(confirm("เพิ่ม "+extra.length+" โครงการที่ยังไม่มี โดยไม่แก้ไขรายการเดิม?")){if(await persist({...state,projects:[...state.projects,...extra]}))message("รวมโครงการสำเร็จ");}});
   $("export-old").addEventListener("click",()=>{if(legacy)download(legacy,"Auto_Web_legacy.json");});
   $("clear-old").addEventListener("click",()=>{if(legacy&&loaded&&revision>0&&confirm("ล้างสำเนาเดิมในเบราว์เซอร์นี้? ตรวจสอบและสำรองข้อมูลก่อน")){try{localStorage.removeItem(KEY);legacy=null;migration();}catch(_){message("ล้างสำเนาเดิมไม่สำเร็จ");}}});
   function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -55,7 +59,7 @@
   function render(){
     if(!current())selected=state.projects[0]?.id||"";
     const m=C.metrics(state.projects);
-    $("total").textContent=m.total;$("ongoing").textContent=m.ongoing;$("progress").textContent=m.percent+"%";$("progress-detail").textContent=m.done+" / "+m.tasks+" งาน";
+    $("total").textContent=loaded?m.total:"—";$("ongoing").textContent=loaded?m.ongoing:"—";$("progress").textContent=loaded?m.percent+"%":"—";$("progress-detail").textContent=loaded?m.done+" / "+m.tasks+" งาน":"ยังไม่ได้อ่านข้อมูล";
     renderPortfolio();renderProjects();renderTasks();
     $("add-project").disabled=!loaded||busy;
     $("sync-reload").disabled=busy;$("import").disabled=!loaded||busy;$("export").disabled=!loaded;
@@ -63,7 +67,7 @@
     migration();
   }
   function renderPortfolio(){
-    $("nav-project-count").textContent=state.projects.length;
+    $("nav-project-count").textContent=loaded?state.projects.length:"—";
     const m=C.metrics(state.projects);$("overview-meter").value=m.percent;
     const out=$("portfolio-bars");out.replaceChildren();
     for(const [key,label] of Object.entries(C.STATES)){
@@ -76,7 +80,7 @@
     const out=$("project-list");out.replaceChildren();
     const projects=C.filtered(state.projects,$("search").value,$("filter").value);
     $("project-count").textContent=projects.length+" / "+state.projects.length+" โครงการ";
-    if(!projects.length)empty(out,"ไม่พบโครงการ กด + สร้างโครงการ เพื่อเริ่มต้น");
+    if(!projects.length)empty(out,loaded?"ไม่พบโครงการ กด + สร้างโครงการ เพื่อเริ่มต้น":"ยังไม่ได้อ่านข้อมูล กรุณาโหลดข้อมูลล่าสุด");
     for(const p of projects){
       const card=el("article",undefined,"project"+(selected===p.id?" selected":""));
       const head=el("div",undefined,"project-head"),identity=el("div",undefined,"project-identity"),avatar=el("span",Array.from(p.name).slice(0,2).join("").toLocaleUpperCase(),"project-avatar");
@@ -111,10 +115,10 @@
   $("copy-prompt").addEventListener("click",()=>copy($("ai-output").value));document.querySelectorAll(".copy-sha").forEach(b=>b.addEventListener("click",()=>copy(b.dataset.sha)));
   $("export").addEventListener("click",()=>{const a=document.createElement("a");const u=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:"application/json"}));a.href=u;a.download="Auto_Web_workspace_"+new Date().toISOString().slice(0,10)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);});
   $("import").addEventListener("click",()=>$("import-file").click());$("import-file").addEventListener("change",async e=>{const file=e.target.files[0];e.target.value="";if(!file)return;try{if(file.size>8*1024*1024)throw Error("ไฟล์เกิน 8 MB");const next=C.validate(JSON.parse(await file.text()));if(!confirm("แทนที่ Workspace ปัจจุบันด้วย "+next.projects.length+" โครงการ? ควรส่งออกข้อมูลเดิมก่อน"))return;selected=next.projects[0]?.id||"";runEpoch++;$("runs-list").replaceChildren();$("runs-info").textContent="เลือกโครงการและดึงสถานะใหม่";if(await persist(next))message("นำเข้า Workspace สำเร็จ");}catch(err){message("นำเข้าไม่สำเร็จ: "+err.message);}});
-  async function health(){const s=$("health-status"),detail=$("health-detail");$("health-button").disabled=true;s.className="";s.textContent="Checking";try{const time=performance.now(),u=new URL(location.href);u.search="?health=1&nonce="+Date.now();const r=await fetch(u,{cache:"no-store",signal:AbortSignal.timeout(7000)});const j=await r.json();if(!r.ok||j.status!=="ok"||!/^[a-f0-9]{40}$/.test(j.sha))throw Error();s.textContent="Online";s.className="healthy";detail.textContent=Math.round(performance.now()-time)+" ms · "+j.sha.slice(0,12);}catch(_){s.textContent="Offline?";s.className="failed";detail.textContent="ตรวจสอบไม่สำเร็จ";}finally{$("health-button").disabled=false;}}
+  async function health(){const s=$("health-status"),detail=$("health-detail");$("health-button").disabled=true;s.className="";s.textContent="Checking";try{const time=performance.now(),u=new URL(location.href);u.search="?health=1&nonce="+Date.now();const r=await fetch(u,{cache:"no-store",...(typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function"?{signal:AbortSignal.timeout(7000)}:{})});const j=await r.json();if(!r.ok||j.status!=="ok"||!/^[a-f0-9]{40}$/.test(j.sha))throw Error();s.textContent="Online";s.className="healthy";detail.textContent=Math.round(performance.now()-time)+" ms · "+j.sha.slice(0,12);}catch(_){s.textContent="Offline?";s.className="failed";detail.textContent="ตรวจสอบไม่สำเร็จ";}finally{$("health-button").disabled=false;}}
   $("health-button").addEventListener("click",health);
   $("refresh-runs").addEventListener("click",async()=>{const p=current();if(!p?.repo)return;const epoch=++runEpoch;const info=$("runs-info"),out=$("runs-list");out.replaceChildren();info.textContent="กำลังอ่าน GitHub "+p.repo+"…";$("refresh-runs").disabled=true;
-    try{const r=await fetch("https://api.github.com/repos/"+p.repo+"/actions/runs?per_page=8",{credentials:"omit",referrerPolicy:"no-referrer",headers:{Accept:"application/vnd.github+json"},signal:AbortSignal.timeout(10000)});if(epoch!==runEpoch)return;if(!r.ok)throw Error(r.status===403||r.status===429?"GitHub API จำกัดการเรียกใช้งาน":r.status===404?"ไม่พบ Public Repository หรือ Workflow":"GitHub HTTP "+r.status);
+    try{const r=await fetch("https://api.github.com/repos/"+p.repo+"/actions/runs?per_page=8",{credentials:"omit",referrerPolicy:"no-referrer",headers:{Accept:"application/vnd.github+json"},...(typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function"?{signal:AbortSignal.timeout(10000)}:{})});if(epoch!==runEpoch)return;if(!r.ok)throw Error(r.status===403||r.status===429?"GitHub API จำกัดการเรียกใช้งาน":r.status===404?"ไม่พบ Public Repository หรือ Workflow":"GitHub HTTP "+r.status);
       const j=await r.json();if(epoch!==runEpoch)return;const runs=Array.isArray(j.workflow_runs)?j.workflow_runs.slice(0,8):[];info.textContent=p.repo+" · อ่านเมื่อ "+new Date().toLocaleString("th-TH");
       if(!runs.length)empty(out,"ยังไม่มี Workflow Run");
       for(const r of runs){const line=el("div",undefined,"release-row"),left=el("div"),status=String(r.conclusion||r.status||"unknown");left.append(el("strong",String(r.name||"Workflow")),el("small",String(r.head_branch||"")+" · "+String(r.created_at||"").replace("T"," ").replace("Z"," UTC"),"muted"));const right=el("div",undefined,"actions");right.append(el("span",status,"badge "+(status==="success"?"live":status==="failure"?"error":"")));if(Number.isSafeInteger(r.id)&&r.id>0)right.append(link("Logs ↗","https://github.com/"+p.repo+"/actions/runs/"+r.id));line.append(left,right);out.append(line);}

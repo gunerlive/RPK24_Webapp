@@ -166,9 +166,23 @@ function aw_decrypt(string $raw,array $c): array {
     if(!is_array($state)||!is_int($state['revision']??null)||$state['revision']<1) throw new RuntimeException('Invalid workspace revision.');
     return ['revision'=>$state['revision'],'workspace'=>aw_normalize($state['workspace']??null)];
 }
+function aw_initial_workspace(): array {
+    return ['schema'=>1,'projects'=>[
+        ['id'=>'auto-web','name'=>'Auto_Web','repo'=>'gunerlive/RPK24_Webapp','url'=>'https://gpt.kruguner.com/Auto_Web/','status'=>'testing','description'=>'เว็บไซต์ทดสอบ AI-assisted development และ release-based deployment','tasks'=>[]],
+        ['id'=>'project-rpk24','name'=>'ProjectRPK24','repo'=>'gunerlive/ProjectRPK24','url'=>'','status'=>'planned','description'=>'โครงการแอปพลิเคชัน RPK24','tasks'=>[]]
+    ]];
+}
+function aw_metrics(array $workspace): array {
+    $total=count($workspace['projects']);$ongoing=0;$tasks=0;$done=0;
+    foreach($workspace['projects'] as $p){
+        if(in_array($p['status'],['developing','testing'],true))$ongoing++;
+        foreach($p['tasks'] as $t){$tasks++;if($t['done'])$done++;}
+    }
+    return ['total'=>$total,'ongoing'=>$ongoing,'tasks'=>$tasks,'done'=>$done,'percent'=>$tasks?(int)round($done/$tasks*100):0];
+}
 function aw_workspace(string $dir,array $c): array {
     $p=$dir.'/workspace.json';
-    if(!file_exists($p)&&!is_link($p)) return ['revision'=>0,'workspace'=>['schema'=>1,'projects'=>[]]];
+    if(!file_exists($p)&&!is_link($p)) return ['revision'=>0,'workspace'=>aw_initial_workspace()];
     return aw_decrypt(aw_read($dir,'workspace.json',AW_MAX_BODY*2),$c);
 }
 function aw_save_workspace(string $dir,array $c,array $value,int $revision): ?array {

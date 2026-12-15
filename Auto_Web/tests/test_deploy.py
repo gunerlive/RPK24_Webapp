@@ -164,6 +164,9 @@ class DeployTests(unittest.TestCase):
                 page=req()
                 self.assertIn(b'id="pin-login"',page)
                 self.assertNotIn(b'id="project-list"',page)
+                self.assertIn(b'data-pin-value',page)
+                self.assertNotIn(b'autofocus',page)
+                self.assertIn(b'og:image',page)
                 csrf=re.search(rb'name="csrf" value="([a-f0-9]{64})"',page).group(1).decode()
                 req("?api=workspace",expected=401)
                 req("",form("login",csrf,pin="082639"),expected=303)
@@ -171,7 +174,10 @@ class DeployTests(unittest.TestCase):
                 self.assertIn(b'id="project-list"',page)
                 self.assertIn(b'ACTIVATION TIMELINE',page)
                 csrf=re.search(rb'name="aw-csrf" content="([a-f0-9]{64})"',page).group(1).decode()
-                self.assertEqual(json.loads(req("?api=workspace"))["revision"],0)
+                initial=json.loads(req("?api=workspace"))
+                self.assertEqual(initial["revision"],0)
+                self.assertEqual(len(initial["workspace"]["projects"]),2)
+                self.assertIn(b'id="total">2</strong>',page)
                 value={"revision":0,"workspace":{"schema":1,"projects":[{"id":"test","name":"Private test project","repo":"","url":"","status":"planned","description":"","tasks":[]}]}}
                 raw=json.dumps(value).encode()
                 headers={"Content-Type":"application/json","X-AW-CSRF":csrf}

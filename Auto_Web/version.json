@@ -1,19 +1,19 @@
 {
-  "version": "2.3.0",
-  "title": "Secure Liquid Dashboard",
+  "version": "2.3.1",
+  "title": "Mobile & Dashboard Fix",
   "date": "2026-12-15",
   "changes": [
     {
-      "type": "security",
-      "text": "PIN 6 หลัก และการจำกัดการลองรหัสผิด พร้อม Session และ CSRF"
-    },
-    {
-      "type": "added",
-      "text": "ฐานข้อมูล JSON เข้ารหัส AES-256-GCM และนำเข้าข้อมูลเดิม"
+      "type": "fixed",
+      "text": "แสดงตัวเลขจาก JSON ฝั่งเซิร์ฟเวอร์ และคืนรายการตั้งต้นเมื่อยังไม่เคยบันทึก"
     },
     {
       "type": "improved",
-      "text": "Liquid Card และ Lucide Icons พร้อม Security Center"
+      "text": "รองรับ iPad และมือถือ พร้อมแป้น PIN แบบไม่เปิดคีย์บอร์ดระบบ"
+    },
+    {
+      "type": "added",
+      "text": "ไอคอนเบราว์เซอร์ Apple touch icon และ Open Graph สำหรับแชร์ลิงก์"
     }
   ]
 }
