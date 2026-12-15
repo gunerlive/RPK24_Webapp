@@ -1,0 +1,43 @@
+name: RPK24 Staging FTPS
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check (read-only) or deploy (staging probe only)"
+        type: choice
+        options: [check, deploy]
+        default: check
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: rpk24-staging-ftps
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile scripts/deploy_staging.py
+      - run: php -l public/rpk24-deploy-probe.php
+  staging:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.STAGING_AUTO_DEPLOY == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify or deploy staging only
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL }}
+          STAGING_FTPS_HOST: ${{ secrets.STAGING_FTPS_HOST }}
+          STAGING_FTPS_USERNAME: ${{ secrets.STAGING_FTPS_USERNAME }}
+          STAGING_FTPS_PASSWORD: ${{ secrets.STAGING_FTPS_PASSWORD }}
+          MODE: ${{ github.event_name == 'push' && 'deploy' || inputs.mode }}
+        run: python3 scripts/deploy_staging.py "$MODE"
