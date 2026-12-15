@@ -134,7 +134,10 @@ class DeployTests(unittest.TestCase):
                     page = response.read()
                     self.assertIn(b"Auto_Web", page)
                     self.assertIn(b"ACTIVATION TIMELINE", page)
-                    self.assertIn(b"2.1.0", page)
+                    self.assertIn(d.version_info()["version"].encode("ascii"), page)
+                    self.assertIn(b"DEVELOPER CONSOLE", page)
+                    self.assertIn(b'id="theme-toggle"', page)
+                    self.assertIn(b'id="activity-project"', page)
                 with urllib.request.urlopen(base+"releases/"+SHA+"/assets/history.js",timeout=3) as response:
                     self.assertEqual(response.read(), files["assets/history.js"])
                 with urllib.request.urlopen(base+"releases/"+SHA+"/assets/app.css",timeout=3) as response:

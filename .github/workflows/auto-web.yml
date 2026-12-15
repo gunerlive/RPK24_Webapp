@@ -43,7 +43,8 @@ jobs:
           node --check Auto_Web/public/assets/core.js
           node --check Auto_Web/public/assets/app.js
           node --check Auto_Web/public/assets/history.js
-          node --test Auto_Web/tests/test_workspace.cjs
+          node --check Auto_Web/public/assets/ui.js
+          node --test Auto_Web/tests/test_workspace.cjs Auto_Web/tests/test_ui.cjs
           python3 -m unittest discover -s Auto_Web/tests -v
   release:
     needs: validate

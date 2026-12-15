@@ -1,27 +1,31 @@
 {
-  "version": "2.1.0",
-  "title": "Version & Update History",
+  "version": "2.2.0",
+  "title": "Premium Developer Dashboard",
   "date": "2026-12-15",
   "changes": [
     {
-      "type": "added",
-      "text": "เพิ่มหมายเลขเวอร์ชันและ Changelog สำหรับแต่ละ Release"
+      "type": "improved",
+      "text": "ออกแบบ Developer Console ใหม่ทั้ง Sidebar, Topbar, Dashboard และ Version Center"
     },
     {
       "type": "added",
-      "text": "เพิ่ม Timeline การเปิดใช้งานและ Rollback พร้อมวันเวลาและลิงก์ GitHub Actions"
+      "text": "แยกหน้าตามเมนู รองรับ URL ตรงและประวัติ Back/Forward"
     },
     {
       "type": "added",
-      "text": "ค้นหาและกรองเวอร์ชัน เปรียบเทียบ Commit และคัดลอก SHA"
+      "text": "Dark / Light Mode และ Grid / List View พร้อมบันทึกค่าการแสดงผล"
+    },
+    {
+      "type": "added",
+      "text": "แสดงสถานะโครงการ กิจกรรม Deploy ล่าสุด และ Quick Actions จากข้อมูลจริง"
     },
     {
       "type": "improved",
-      "text": "แยกสถานะ Active, Stored และเหตุการณ์ Deploy ที่ผ่าน Health Check ออกจากกัน"
+      "text": "ปรับมือถือ การเข้าถึงด้วยคีย์บอร์ด และเลือก Repository ในหน้า CI/CD"
     },
     {
       "type": "preserved",
-      "text": "รักษา Workspace, รายการโครงการและงานเดิมโดยไม่เปลี่ยน localStorage key"
+      "text": "รักษารายการโครงการ งาน ประวัติเวอร์ชัน และการตั้งค่า Deploy เดิม"
     }
   ]
 }

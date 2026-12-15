@@ -83,3 +83,11 @@ public_html/Auto_Web/
 - ย้อนหลัง V1.0.0 และ V2.0.0 อ้างอิง Logs ที่ตรวจสอบแล้ว (runs 49486258576 และ 49487292712); แสดงว่าเป็นข้อมูลย้อนหลัง ไม่สร้าง event ใหม่ปลอมบน Hosting. ประวัติหน้าจอสูงสุด 200 เหตุการณ์และ 100 releases; เก็บไฟล์เก่าไว้ ไม่ลบอัตโนมัติ.
 - เตรียม Rollback จากหน้าจอ: คัดลอก SHA ไป Run workflow > rollback > rollback_sha. การเปลี่ยนเวอร์ชันจริงยังต้องทำผ่าน GitHub ที่ได้รับอนุญาต. หากย้อนกลับไป V1/V2 หน้าจอจะกลับเป็นเวอร์ชันเก่า แต่ history อยู่บน Hosting และจะแสดงเมื่อกลับมาที่ V2.1+.
 - ใช้ localStorage key เดิม autoweb.workspace.v2 ไม่เปลี่ยนข้อมูลโครงการ/รายการงาน. Bootstrap, FTPS client, ขอบเขต staging, secrets และตัวแปร auto-deploy เดิมไม่เปลี่ยน. ไม่มีการเพิ่มสิทธิ์หรือ Production deploy.
+
+## Premium Developer Dashboard V2.2.0
+
+- หน้าเมนูแยกตาม URL hash (overview, projects, tasks, activity, releases, backup) รองรับลิงก์ตรงและปุ่ม Back/Forward. เมื่อ JavaScript ไม่ทำงานยังแสดงทุกส่วนและลิงก์เดิมได้.
+- UI Dark/Light บันทึกที่ `autoweb.ui.theme`, มุมมองโครงการ Grid/List ที่ `autoweb.ui.projects`. ไม่เปลี่ยน `autoweb.workspace.v2` หรือ schema ข้อมูลเดิม.
+- Overview แสดงข้อมูลจริงจาก Workspace, Hosting release pointer และประวัติเหตุการณ์ที่ยืนยันได้; ไม่สร้างสถิติ CI/CD จำลอง. GitHub activity เลือกโครงการจากหน้านั้นได้.
+- ไม่เปลี่ยน FTPS engine, bootstrap, deployment target, history record, credentials หรือสิทธิ์ deploy. ไม่มี remote font หรือ JavaScript จาก CDN.
+- CI เพิ่ม Node tests สำหรับเส้นทางเมนูและ PHP smoke checks ของ UI; ยังต้องทดสอบหน้าจอจริงบน Hosting หลัง Deploy.

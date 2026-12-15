@@ -17,21 +17,33 @@
   function button(text,fn,cls="btn small"){const b=el("button",text,cls);b.type="button";b.addEventListener("click",fn);return b;}
   function link(text,url){const a=el("a",text,"btn small");a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;}
   function empty(target,text){target.append(el("p",text,"muted empty"));}
-  function select(id,scroll=false){selected=id;runEpoch++;$("runs-list").replaceChildren();$("runs-info").textContent="กดดึงสถานะเพื่ออ่าน Workflow ของโครงการที่เลือก";$("refresh-runs").disabled=false;render();if(scroll)$("tasks").scrollIntoView({behavior:"smooth",block:"start"});}
+  function select(id,scroll=false){selected=id;runEpoch++;$("runs-list").replaceChildren();$("runs-info").textContent="กดดึงสถานะเพื่ออ่าน Workflow ของโครงการที่เลือก";$("refresh-runs").disabled=false;render();if(scroll){if(location.hash!=="#tasks")location.hash="tasks";else $("tasks").scrollIntoView({block:"start"});}}
   function render(){
     if(!current())selected=state.projects[0]?.id||"";
     const m=C.metrics(state.projects);
     $("total").textContent=m.total;$("ongoing").textContent=m.ongoing;$("progress").textContent=m.percent+"%";$("progress-detail").textContent=m.done+" / "+m.tasks+" งาน";
-    renderProjects();renderTasks();
+    renderPortfolio();renderProjects();renderTasks();
     if(!storageOK)$("notice").hidden=false;
+  }
+  function renderPortfolio(){
+    $("nav-project-count").textContent=state.projects.length;
+    const m=C.metrics(state.projects);$("overview-meter").value=m.percent;
+    const out=$("portfolio-bars");out.replaceChildren();
+    for(const [key,label] of Object.entries(C.STATES)){
+      const n=state.projects.filter(p=>p.status===key).length;
+      const row=el("div",undefined,"portfolio-row"),head=el("div",undefined,"portfolio-label");
+      head.append(el("span",label),el("strong",String(n)));const bar=el("progress");bar.max=Math.max(1,state.projects.length);bar.value=n;bar.className="portfolio-"+key;bar.setAttribute("aria-label",label+" "+n+" โครงการ");row.append(head,bar);out.append(row);
+    }
   }
   function renderProjects(){
     const out=$("project-list");out.replaceChildren();
     const projects=C.filtered(state.projects,$("search").value,$("filter").value);
+    $("project-count").textContent=projects.length+" / "+state.projects.length+" โครงการ";
     if(!projects.length)empty(out,"ไม่พบโครงการ กด + สร้างโครงการ เพื่อเริ่มต้น");
     for(const p of projects){
       const card=el("article",undefined,"project"+(selected===p.id?" selected":""));
-      const head=el("div",undefined,"project-head");head.append(el("strong",p.name),el("span",C.STATES[p.status],"badge "+p.status));card.append(head);
+      const head=el("div",undefined,"project-head"),identity=el("div",undefined,"project-identity"),avatar=el("span",Array.from(p.name).slice(0,2).join("").toLocaleUpperCase(),"project-avatar");
+      identity.append(avatar,el("strong",p.name));head.append(identity,el("span",C.STATES[p.status],"badge "+p.status));card.append(head);
       card.append(el("p",p.repo||"ยังไม่ได้ระบุ Repository","mono muted small"),el("p",p.description||"ไม่มีรายละเอียด","description"));
       const stats=C.metrics([p]);const meter=el("progress");meter.max=100;meter.value=stats.percent;meter.setAttribute("aria-label","ความคืบหน้า "+p.name);card.append(meter,el("p",stats.done+" / "+stats.tasks+" งาน · "+stats.percent+"%","muted small"));
       const links=el("div",undefined,"actions");if(p.repo)links.append(link("Repo ↗","https://github.com/"+p.repo),link("Actions ↗","https://github.com/"+p.repo+"/actions"));if(p.url)links.append(link("เว็บไซต์ ↗",p.url));card.append(links);
@@ -42,6 +54,7 @@
     const p=current(),picker=$("task-project"),out=$("task-list");picker.replaceChildren();
     for(const x of state.projects){const opt=el("option",x.name);opt.value=x.id;picker.append(opt);}
     picker.value=selected;picker.disabled=!p;
+    const activityPicker=$("activity-project");activityPicker.replaceChildren(...Array.from(picker.options).map(o=>o.cloneNode(true)));activityPicker.value=selected;activityPicker.disabled=!p;$("activity-repo").textContent=p?.repo||"ยังไม่ได้ระบุ Repository";
     for(const id of ["task-input","generate","copy-prompt","ai-request","refresh-runs"])$(id).disabled=!p||id==="refresh-runs"&&!p.repo;
     $("task-form").querySelector("button").disabled=!p;
     $("task-title").textContent=p?p.name:"รายการงานของโครงการ";$("task-subtitle").textContent=p?(p.repo||"โครงการในเบราว์เซอร์"):"ยังไม่มีโครงการ";out.replaceChildren();
@@ -53,7 +66,7 @@
   function edit(p){$("dialog-title").textContent=p?"แก้ไขโครงการ":"สร้างโครงการ";$("project-id").value=p?.id||"";$("project-name").value=p?.name||"";$("project-repo").value=p?.repo||"";$("project-url").value=p?.url||"";$("project-status").value=p?.status||"planned";$("project-description").value=p?.description||"";$("project-dialog").showModal();$("project-name").focus();}
   $("add-project").addEventListener("click",()=>edit());for(const id of ["close-dialog","cancel-dialog"])$(id).addEventListener("click",()=>$("project-dialog").close());
   $("project-form").addEventListener("submit",e=>{e.preventDefault();try{const id=$("project-id").value||uid(),old=state.projects.find(p=>p.id===id);const p=C.normalize({id,name:$("project-name").value,repo:$("project-repo").value,url:$("project-url").value,status:$("project-status").value,description:$("project-description").value,tasks:old?.tasks||[]});if(!old&&state.projects.length>=100)throw Error("สูงสุด 100 โครงการ");selected=id;runEpoch++;$("runs-list").replaceChildren();$("runs-info").textContent="กดดึงสถานะเพื่ออ่าน Workflow ของโครงการที่เลือก";persist({...state,projects:old?state.projects.map(x=>x.id===id?p:x):[...state.projects,p]});$("project-dialog").close();if(storageOK)message("บันทึกโครงการแล้ว");}catch(err){alert(err.message);}});
-  $("search").addEventListener("input",renderProjects);$("filter").addEventListener("change",renderProjects);$("task-project").addEventListener("change",e=>select(e.target.value));
+  $("search").addEventListener("input",renderProjects);$("filter").addEventListener("change",renderProjects);$("task-project").addEventListener("change",e=>select(e.target.value));$("activity-project").addEventListener("change",e=>select(e.target.value));
   $("task-form").addEventListener("submit",e=>{e.preventDefault();const p=current(),text=$("task-input").value.trim();if(!p||!text)return;if(p.tasks.length>=150){message("สูงสุด 150 งานต่อโครงการ");return;}changeProject(p.id,x=>({...x,tasks:[...x.tasks,{id:uid(),text,done:false}]}));$("task-input").value="";$("task-input").focus();});
   $("generate").addEventListener("click",()=>{const p=current();if(p)$("ai-output").value=C.prompt(p,$("ai-request").value);});
   async function copy(text){if(!text){message("ยังไม่มีข้อความให้คัดลอก");return;}try{await navigator.clipboard.writeText(text);message("คัดลอกแล้ว");}catch(_){window.prompt("คัดลอกข้อความด้วยตนเอง",text);}}
