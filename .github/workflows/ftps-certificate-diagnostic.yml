@@ -1,0 +1,56 @@
+name: FTPS Certificate Diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ftps-certificate-diagnostic.yml'
+permissions: {}
+jobs:
+  certificate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: staging
+    steps:
+      - name: Inspect certificate chain without FTP credentials
+        env:
+          FTPS_HOST: ${{ secrets.STAGING_FTPS_HOST }}
+          FTPS_PORT: ${{ vars.STAGING_FTPS_PORT }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, sys
+          host = os.environ.get("FTPS_HOST", "")
+          port = os.environ.get("FTPS_PORT", "")
+          if not re.fullmatch(r"[A-Za-z0-9.-]+", host) or not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+              sys.exit("Missing or invalid FTPS endpoint settings")
+          print("Read-only TLS inspection; no FTP login, no upload.")
+          # s_client may continue an unverified handshake for inspection only.
+          # Never pass FTP credentials or use this result as a trust decision.
+          try:
+              result = subprocess.run(["openssl", "s_client", "-starttls", "ftp",
+                  "-connect", host + ":" + port, "-servername", host,
+                  "-verify_hostname", host, "-showcerts"],
+                  input=b"", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=25)
+          except subprocess.TimeoutExpired:
+              sys.exit("FTPS certificate inspection timed out")
+          raw = result.stdout
+          certs = re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", raw, re.S)
+          print("Certificates presented by FTPS server:", len(certs))
+          for i, cert in enumerate(certs, 1):
+              p = subprocess.run(["openssl", "x509", "-noout", "-issuer", "-dates"],
+                  input=cert, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+              print("Certificate", i)
+              # Certificate issuers and validity are public certificate metadata.
+              if p.returncode == 0:
+                  print(p.stdout.decode("utf-8", "replace").strip().replace(host, "[host]"))
+          for line in raw.decode("utf-8", "replace").splitlines():
+              if re.match(r"^(verify error:num=|Verify return code:|Verification error:|Verification:)", line):
+                  print(line.replace(host, "[host]"))
+          if not certs:
+              sys.exit("No certificate received")
+          if not re.search(rb"Verify return code: 0 \(ok\)", raw):
+              sys.exit("Certificate validation did not succeed; deployment remains blocked.")
+          print("OpenSSL certificate and hostname verification passed.")
+          PY
