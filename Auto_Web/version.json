@@ -1,0 +1,27 @@
+{
+  "version": "2.1.0",
+  "title": "Version & Update History",
+  "date": "2026-12-15",
+  "changes": [
+    {
+      "type": "added",
+      "text": "เพิ่มหมายเลขเวอร์ชันและ Changelog สำหรับแต่ละ Release"
+    },
+    {
+      "type": "added",
+      "text": "เพิ่ม Timeline การเปิดใช้งานและ Rollback พร้อมวันเวลาและลิงก์ GitHub Actions"
+    },
+    {
+      "type": "added",
+      "text": "ค้นหาและกรองเวอร์ชัน เปรียบเทียบ Commit และคัดลอก SHA"
+    },
+    {
+      "type": "improved",
+      "text": "แยกสถานะ Active, Stored และเหตุการณ์ Deploy ที่ผ่าน Health Check ออกจากกัน"
+    },
+    {
+      "type": "preserved",
+      "text": "รักษา Workspace, รายการโครงการและงานเดิมโดยไม่เปลี่ยน localStorage key"
+    }
+  ]
+}

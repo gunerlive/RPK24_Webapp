@@ -1,5 +1,6 @@
 """Release-based deployment scoped to /Auto_Web on the verified staging site."""
 import hashlib
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -19,6 +20,7 @@ ROOT = "Auto_Web"
 OWNER = "_auto_web_owner.txt"
 OWNER_BYTES = b"RPK24_AUTO_WEB_STAGING_V1\n"
 POINTER = "current.txt"
+HISTORY = "history"
 MANIFEST = "manifest.json"
 MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 30 * 1024 * 1024
@@ -52,6 +54,24 @@ def safe_path(name):
         raise ValueError("Reserved release filename")
     return name
 
+def version_info():
+    value = json.loads((PROJECT / "version.json").read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(value.get("version", ""))):
+        raise ValueError("Invalid semantic version")
+    if not isinstance(value.get("title"), str) or not 1 <= len(value["title"]) <= 120:
+        raise ValueError("Invalid release title")
+    try:
+        datetime.strptime(value["date"], "%Y-%m-%d")
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Invalid release date")
+    changes = value.get("changes")
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 30:
+        raise ValueError("Invalid changelog")
+    for item in changes:
+        if not isinstance(item, dict) or item.get("type") not in {"added", "fixed", "improved", "security", "preserved", "changed"} or not isinstance(item.get("text"), str) or not 1 <= len(item["text"]) <= 500:
+            raise ValueError("Invalid changelog entry")
+    return {key: value[key] for key in ("version", "title", "date", "changes")}
+
 def build_release(sha, source=None):
     sha_ok(sha)
     source = Path(source) if source is not None else PROJECT / "public"
@@ -72,7 +92,7 @@ def build_release(sha, source=None):
             raise ValueError("Release exceeds size or file count limit")
     if "index.php" not in files:
         raise ValueError("public/index.php is required")
-    files["release.json"] = json_bytes({"sha": sha, "schema": 1})
+    files["release.json"] = json_bytes({"sha": sha, "schema": 2, **version_info()})
     manifest = json_bytes({"sha": sha, "files": {n: digest(d) for n, d in files.items()}})
     return files, manifest
 
@@ -206,12 +226,34 @@ def verify_assets(sha, manifest):
         if len(data) < 65536 and digest(data) != entries[name]:
             raise RuntimeError("HTTPS asset integrity check failed")
 
+def ensure_history(ftp):
+    if HISTORY not in names(ftp):
+        ftp.mkd(HISTORY)
+
+def record_activation(ftp, mode, previous, target, outcome):
+    if mode not in {"deploy", "rollback"} or outcome not in {"activated", "already_active"}:
+        raise ValueError("Invalid history operation")
+    sha_ok(target)
+    if previous is not None:
+        sha_ok(previous)
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    if not re.fullmatch(r"[0-9]{1,20}", run) or not re.fullmatch(r"[0-9]{1,8}", attempt):
+        raise ValueError("Invalid workflow run metadata")
+    now = datetime.now(timezone.utc)
+    event = {"schema": 1, "mode": mode, "outcome": outcome, "target": target,
+             "previous": previous, "time": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
+             "run_id": run, "run_attempt": attempt}
+    filename = now.strftime("%Y%m%dT%H%M%S") + "-" + run + "-" + attempt + "-" + uuid.uuid4().hex + ".json"
+    put_atomic(ftp, HISTORY + "/" + filename, json_bytes(event))
+    log("Activation history recorded: " + mode + " / " + outcome)
+
 def activate(ftp, target):
     previous = read_pointer(ftp)
     if previous == target:
         health(target, active=True)
         log("Target already active: " + target)
-        return
+        return "already_active"
     if previous:
         verify_release(ftp, previous)
         health(previous)
@@ -239,6 +281,7 @@ def activate(ftp, target):
     log("ACTIVE RELEASE: " + target)
     if previous:
         log("PREVIOUS RELEASE: " + previous)
+    return "activated"
 
 def main():
     mode = sys.argv[1]
@@ -298,7 +341,18 @@ def main():
                 raise RuntimeError("No active release to roll back from")
             verify_release(ftp, target)
             health(target)
-        activate(ftp, target)
+        # Create the history location before changing the active pointer.
+        # A check never creates directories or writes history.
+        ensure_history(ftp)
+        outcome = activate(ftp, target)
+        try:
+            record_activation(ftp, mode, current, target, outcome)
+        except Exception:
+            # The target passed its active health check. Do not undo healthy
+            # activation solely because an audit record could not be written.
+            log("ACTIVE RELEASE VERIFIED: " + target)
+            log("History write failed after activation; inspect workflow logs. A repeat can record an already_active event.")
+            raise
 
 if __name__ == "__main__":
     try:

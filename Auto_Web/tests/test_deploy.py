@@ -1,6 +1,7 @@
 import ftplib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -42,6 +43,33 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(meta["sha"], SHA)
         self.assertEqual(meta["files"], {n:d.digest(data) for n,data in files.items()})
         self.assertEqual(d.build_release(SHA)[1], raw)
+    def test_version_metadata(self):
+        files, manifest = d.build_release(SHA)
+        info = json.loads(files["release.json"])
+        self.assertEqual(info["version"], d.version_info()["version"])
+        self.assertEqual(info["sha"], SHA)
+        self.assertEqual(info["schema"], 2)
+        self.assertTrue(info["changes"])
+        self.assertEqual(json.loads(manifest)["files"]["release.json"], d.digest(files["release.json"]))
+
+    def test_activation_history(self):
+        ftp = FakeFTP()
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}):
+            d.record_activation(ftp, "deploy", OLD, SHA, "activated")
+            d.record_activation(ftp, "rollback", SHA, OLD, "activated")
+        rows = [json.loads(data) for name, data in ftp.files.items() if name.startswith("history/")]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["mode"] for row in rows}, {"deploy", "rollback"})
+        self.assertTrue(all(row["run_id"] == "123" for row in rows))
+        self.assertEqual(d.read_pointer(ftp), OLD)
+
+    def test_reject_invalid_history(self):
+        ftp = FakeFTP()
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "../bad", "GITHUB_RUN_ATTEMPT": "1"}):
+            with self.assertRaises(ValueError):
+                d.record_activation(ftp, "deploy", OLD, SHA, "activated")
+        self.assertEqual(len(ftp.files), 1)
+
     def test_unsafe_paths(self):
         for name in ["../index.php", ".env", "uploads/a.jpg", "data/a.json", "/index.php", "x/manifest.json", "foo\\bar.php", "a.key", "release.json"]:
             with self.subTest(name=name), self.assertRaises(ValueError):
@@ -103,7 +131,12 @@ class DeployTests(unittest.TestCase):
                 else:
                     self.fail("PHP local server did not start")
                 with urllib.request.urlopen(base,timeout=3) as response:
-                    self.assertIn(b"Auto_Web",response.read())
+                    page = response.read()
+                    self.assertIn(b"Auto_Web", page)
+                    self.assertIn(b"ACTIVATION TIMELINE", page)
+                    self.assertIn(b"2.1.0", page)
+                with urllib.request.urlopen(base+"releases/"+SHA+"/assets/history.js",timeout=3) as response:
+                    self.assertEqual(response.read(), files["assets/history.js"])
                 with urllib.request.urlopen(base+"releases/"+SHA+"/assets/app.css",timeout=3) as response:
                     self.assertEqual(response.read(),files["assets/app.css"])
                 with urllib.request.urlopen(base+"releases/"+SHA+"/index.php?health=1",timeout=3) as response:

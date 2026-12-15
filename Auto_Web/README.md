@@ -73,3 +73,13 @@ public_html/Auto_Web/
 - แสดง release metadata บน Hosting (ไม่ใช่ประวัติการ activate ที่ยืนยันแล้ว) พร้อม SHA เพื่อใช้ rollback ผ่าน Actions.
 - Export/import JSON ในเครื่อง; import แทนที่รายการเดิมหลังยืนยัน. ไม่ sync ข้ามอุปกรณ์ ไม่ใช่ฐานข้อมูลหรือระบบ Login. localStorage อาจถูกอ่านโดย script อื่นบน origin เดียวกัน จึงห้ามใส่ข้อมูลลับหรือข้อมูลนักเรียน.
 - ทดสอบ model: `node --test Auto_Web/tests/test_workspace.cjs`. Bootstrap และ FTPS deployment engine เดิมไม่เปลี่ยน.
+
+## Version Center V2.1.0
+
+- แก้ `Auto_Web/version.json` ทุกครั้งที่ออกเวอร์ชันใหม่: version (SemVer), title, date, changes (type/text). deploy สร้าง release.json schema 2 พร้อม SHA และ Changelog และตรวจด้วย manifest SHA256. Commit ใหม่อาจใช้ version label เดิมได้ แต่ SHA ต้องต่างกันและเป็นตัวระบุ release จริง.
+- Dashboard แยก Active (current.txt), Stored (พบ metadata ไม่ได้ยืนยัน integrity จนกว่าจะ deploy/rollback), แสดงหมายเลขเวอร์ชัน Changelog ค้นหา/กรองและลิงก์ GitHub compare.
+- บันทึกเหตุการณ์ที่ผ่าน active HTTPS health check ไว้ใน `public_html/Auto_Web/history/*.json` แยกตาม run/attempt และ UUID ไม่แก้ release เก่า. มี mode, outcome, previous/target SHA, UTC timestamp, run_id และ attempt เท่านั้น ไม่มี credentials. check ไม่เขียนประวัติ. การรันซ้ำ SHA เดิมบันทึก already_active ไม่อ้างว่าเกิดการเปลี่ยนเวอร์ชัน.
+- หากบันทึก history ไม่สำเร็จหลัง activation ผ่าน ระบบรายงาน failure พร้อม ACTIVE RELEASE VERIFIED ใน Logs และไม่ย้อน release ที่ healthy เพียงเพราะ audit write ผิดพลาด. ตรวจ current.txt และ Logs; รัน deploy ซ้ำเพื่อบันทึก already_active ได้. History ไม่ใช่ tamper-proof audit log.
+- ย้อนหลัง V1.0.0 และ V2.0.0 อ้างอิง Logs ที่ตรวจสอบแล้ว (runs 49486258576 และ 49487292712); แสดงว่าเป็นข้อมูลย้อนหลัง ไม่สร้าง event ใหม่ปลอมบน Hosting. ประวัติหน้าจอสูงสุด 200 เหตุการณ์และ 100 releases; เก็บไฟล์เก่าไว้ ไม่ลบอัตโนมัติ.
+- เตรียม Rollback จากหน้าจอ: คัดลอก SHA ไป Run workflow > rollback > rollback_sha. การเปลี่ยนเวอร์ชันจริงยังต้องทำผ่าน GitHub ที่ได้รับอนุญาต. หากย้อนกลับไป V1/V2 หน้าจอจะกลับเป็นเวอร์ชันเก่า แต่ history อยู่บน Hosting และจะแสดงเมื่อกลับมาที่ V2.1+.
+- ใช้ localStorage key เดิม autoweb.workspace.v2 ไม่เปลี่ยนข้อมูลโครงการ/รายการงาน. Bootstrap, FTPS client, ขอบเขต staging, secrets และตัวแปร auto-deploy เดิมไม่เปลี่ยน. ไม่มีการเพิ่มสิทธิ์หรือ Production deploy.

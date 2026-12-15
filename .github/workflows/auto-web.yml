@@ -42,6 +42,7 @@ jobs:
           find Auto_Web/public Auto_Web/bootstrap -type f -name '*.php' -print0 | xargs -0 -r -n1 php -l
           node --check Auto_Web/public/assets/core.js
           node --check Auto_Web/public/assets/app.js
+          node --check Auto_Web/public/assets/history.js
           node --test Auto_Web/tests/test_workspace.cjs
           python3 -m unittest discover -s Auto_Web/tests -v
   release:
