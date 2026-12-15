@@ -47,6 +47,9 @@ def main():
     port_text = os.environ.get("STAGING_FTPS_PORT", "")
     if not port_text.isascii() or not port_text.isdecimal() or not 1 <= int(port_text) <= 65535:
         raise ValueError("Set STAGING_FTPS_PORT to the confirmed explicit FTPS port")
+    directory = os.environ.get("STAGING_FTPS_DIRECTORY", "").strip() or "."
+    if directory not in (".", "public_html"):
+        raise ValueError("STAGING_FTPS_DIRECTORY must be . or public_html")
     print("HTTPS staging marker verified; connecting via explicit FTPS.", flush=True)
     with ftplib.FTP_TLS(context=CONTEXT, timeout=30) as ftp:
         ftp.connect(os.environ["STAGING_FTPS_HOST"], int(port_text))
@@ -57,10 +60,34 @@ def main():
         ftp.prot_p()
         ftp.set_pasv(True)
         print("FTPS authenticated; checking staging marker.", flush=True)
+        if directory == "public_html":
+            print("Using explicitly selected public_html directory.", flush=True)
+            ftp.cwd("public_html")
+        else:
+            print("Using FTP account login directory.", flush=True)
         try:
             marker = read_ftp(ftp, MARKER_FILE).strip()
         except (ftplib.error_perm, ftplib.error_temp) as exc:
             print("FTPS marker RETR failed; no upload attempted.", file=sys.stderr, flush=True)
+            if mode == "check" and str(exc).startswith("550") and "reuse" not in str(exc).lower() and "resum" not in str(exc).lower():
+                try:
+                    ftp.voidcmd("TYPE I")
+                    size = ftp.size(MARKER_FILE)
+                    if size is not None:
+                        print("Marker is visible to SIZE; check read permission or protected data transfer.", flush=True)
+                except (ftplib.error_perm, ftplib.error_temp, ftplib.error_reply):
+                    print("Marker SIZE unavailable in selected directory (missing, denied, or unsupported).", flush=True)
+                if directory == ".":
+                    try:
+                        ftp.cwd("public_html")
+                        candidate = read_ftp(ftp, MARKER_FILE).strip()
+                        if candidate == MARKER:
+                            print("Read-only diagnostic: marker found in public_html.", flush=True)
+                            print("Verify this is the staging document root. Set STAGING_FTPS_DIRECTORY=public_html or restrict the FTP account directly to that root, then run check again.", flush=True)
+                        else:
+                            print("Marker in public_html does not match; no deployment.", flush=True)
+                    except (ftplib.error_perm, ftplib.error_temp, ftplib.error_reply):
+                        print("Read-only diagnostic: public_html marker not accessible.", flush=True)
             raise
         if marker != MARKER:
             raise RuntimeError("FTPS staging marker mismatch")
