@@ -103,50 +103,93 @@ class DeployTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 d.activate(ftp, SHA)
         self.assertEqual(d.read_pointer(ftp), OLD)
+    def test_private_configuration(self):
+        c=json.loads(d.make_private_config("082639"))
+        self.assertEqual(c["rounds"],600000)
+        self.assertNotIn("082639",json.dumps(c))
+        d.validate_private_config(json.dumps(c).encode())
+        with self.assertRaises(ValueError):
+            d.make_private_config("123456")
+
     def test_php_http_smoke(self):
+        import urllib.error
+        import urllib.parse
+        import re
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)/"Auto_Web"
-            release = root/"releases"/SHA
+            doc=Path(tmp)/"public_html"
+            root=doc/"Auto_Web"
+            release=root/"releases"/SHA
             release.mkdir(parents=True)
-            files, _ = d.build_release(SHA)
-            for name, content in files.items():
-                target = release/name
-                target.parent.mkdir(parents=True, exist_ok=True)
+            private=Path(tmp)/"autoweb_private"
+            private.mkdir(mode=0o700)
+            config=private/"config.json"
+            config.write_bytes(d.make_private_config("082639"))
+            config.chmod(0o600)
+            files,_=d.build_release(SHA)
+            for name,content in files.items():
+                target=release/name
+                target.parent.mkdir(parents=True,exist_ok=True)
                 target.write_bytes(content)
-            shutil.copy(d.PROJECT/"bootstrap"/"index.php", root/"index.php")
+            shutil.copy(d.PROJECT/"bootstrap"/"index.php",root/"index.php")
             (root/"current.txt").write_text(SHA+"\n")
             with socket.socket() as s:
-                s.bind(("127.0.0.1",0))
-                port = s.getsockname()[1]
-            proc = subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                s.bind(("127.0.0.1",0));port=s.getsockname()[1]
+            proc=subprocess.Popen(["php","-S",f"127.0.0.1:{port}","-t",str(doc)],env={**os.environ,"AUTO_WEB_TEST_MODE":"1"},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self,*args,**kwargs):return None
+            opener=urllib.request.build_opener(NoRedirect())
+            base=f"http://127.0.0.1:{port}/Auto_Web/"
+            cookie=""
+            def req(path="",data=None,headers=None,expected=200):
+                nonlocal cookie
+                h=dict(headers or {})
+                if cookie:h["Cookie"]=cookie
+                try:r=opener.open(urllib.request.Request(base+path,data=data,headers=h),timeout=5)
+                except urllib.error.HTTPError as e:r=e
+                with r:
+                    body=r.read()
+                    self.assertEqual(r.code,expected,body[:200])
+                    for value in r.headers.get_all("Set-Cookie",[]):
+                        if value.startswith("AWADMIN="):cookie=value.split(";",1)[0]
+                    return body
+            def form(action,csrf,**fields):
+                return urllib.parse.urlencode({"action":action,"csrf":csrf,**fields}).encode()
             try:
-                base = f"http://127.0.0.1:{port}/Auto_Web/"
                 for _ in range(30):
                     try:
-                        with urllib.request.urlopen(base+"?health=1",timeout=1) as response:
-                            self.assertEqual(json.load(response)["sha"], SHA)
+                        with urllib.request.urlopen(base+"?health=1",timeout=1) as r:self.assertEqual(json.load(r)["sha"],SHA)
                         break
-                    except OSError:
-                        time.sleep(.1)
-                else:
-                    self.fail("PHP local server did not start")
-                with urllib.request.urlopen(base,timeout=3) as response:
-                    page = response.read()
-                    self.assertIn(b"Auto_Web", page)
-                    self.assertIn(b"ACTIVATION TIMELINE", page)
-                    self.assertIn(d.version_info()["version"].encode("ascii"), page)
-                    self.assertIn(b"DEVELOPER CONSOLE", page)
-                    self.assertIn(b'id="theme-toggle"', page)
-                    self.assertIn(b'id="activity-project"', page)
-                with urllib.request.urlopen(base+"releases/"+SHA+"/assets/history.js",timeout=3) as response:
-                    self.assertEqual(response.read(), files["assets/history.js"])
-                with urllib.request.urlopen(base+"releases/"+SHA+"/assets/app.css",timeout=3) as response:
-                    self.assertEqual(response.read(),files["assets/app.css"])
-                with urllib.request.urlopen(base+"releases/"+SHA+"/index.php?health=1",timeout=3) as response:
-                    self.assertEqual(json.load(response)["sha"],SHA)
+                    except OSError:time.sleep(.1)
+                else:self.fail("PHP local server did not start")
+                page=req()
+                self.assertIn(b'id="pin-login"',page)
+                self.assertNotIn(b'id="project-list"',page)
+                csrf=re.search(rb'name="csrf" value="([a-f0-9]{64})"',page).group(1).decode()
+                req("?api=workspace",expected=401)
+                req("",form("login",csrf,pin="082639"),expected=303)
+                page=req()
+                self.assertIn(b'id="project-list"',page)
+                self.assertIn(b'ACTIVATION TIMELINE',page)
+                csrf=re.search(rb'name="aw-csrf" content="([a-f0-9]{64})"',page).group(1).decode()
+                self.assertEqual(json.loads(req("?api=workspace"))["revision"],0)
+                value={"revision":0,"workspace":{"schema":1,"projects":[{"id":"test","name":"Private test project","repo":"","url":"","status":"planned","description":"","tasks":[]}]}}
+                raw=json.dumps(value).encode()
+                headers={"Content-Type":"application/json","X-AW-CSRF":csrf}
+                req("?api=workspace",raw,{"Content-Type":"application/json"},403)
+                result=json.loads(req("?api=workspace",raw,headers))
+                self.assertEqual(result["revision"],1)
+                self.assertNotIn(b"Private test project",(private/"workspace.json").read_bytes())
+                self.assertEqual(json.loads(req("?api=workspace"))["workspace"],value["workspace"])
+                req("?api=workspace",raw,headers,409)
+                req("",form("logout",csrf),expected=303)
+                req("?api=workspace",expected=401)
+                page=req()
+                csrf=re.search(rb'name="csrf" value="([a-f0-9]{64})"',page).group(1).decode()
+                for i in range(5):req("",form("login",csrf,pin="999999"),expected=429 if i==4 else 401)
+                req("",form("login",csrf,pin="082639"),expected=429)
+                self.assertEqual(req("releases/"+SHA+"/assets/liquid.css"),files["assets/liquid.css"])
             finally:
-                proc.terminate()
-                proc.wait(timeout=5)
+                proc.terminate();proc.wait(timeout=5)
 
 if __name__ == "__main__":
     unittest.main()

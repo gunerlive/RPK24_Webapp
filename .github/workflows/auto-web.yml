@@ -44,6 +44,7 @@ jobs:
           node --check Auto_Web/public/assets/app.js
           node --check Auto_Web/public/assets/history.js
           node --check Auto_Web/public/assets/ui.js
+          node --check Auto_Web/public/assets/auth.js
           node --test Auto_Web/tests/test_workspace.cjs Auto_Web/tests/test_ui.cjs
           python3 -m unittest discover -s Auto_Web/tests -v
   release:
@@ -64,6 +65,7 @@ jobs:
           STAGING_FTPS_HOST: ${{ secrets.STAGING_FTPS_HOST }}
           STAGING_FTPS_USERNAME: ${{ secrets.STAGING_FTPS_USERNAME }}
           STAGING_FTPS_PASSWORD: ${{ secrets.STAGING_FTPS_PASSWORD }}
+          AUTO_WEB_ADMIN_PIN: ${{ secrets.AUTO_WEB_ADMIN_PIN }}
           MODE: ${{ github.event_name == 'push' && 'deploy' || inputs.mode }}
           ROLLBACK_SHA: ${{ inputs.rollback_sha }}
         run: python3 Auto_Web/scripts/deploy.py "$MODE"

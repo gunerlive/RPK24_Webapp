@@ -91,3 +91,14 @@ public_html/Auto_Web/
 - Overview แสดงข้อมูลจริงจาก Workspace, Hosting release pointer และประวัติเหตุการณ์ที่ยืนยันได้; ไม่สร้างสถิติ CI/CD จำลอง. GitHub activity เลือกโครงการจากหน้านั้นได้.
 - ไม่เปลี่ยน FTPS engine, bootstrap, deployment target, history record, credentials หรือสิทธิ์ deploy. ไม่มี remote font หรือ JavaScript จาก CDN.
 - CI เพิ่ม Node tests สำหรับเส้นทางเมนูและ PHP smoke checks ของ UI; ยังต้องทดสอบหน้าจอจริงบน Hosting หลัง Deploy.
+
+## Secure Liquid Dashboard V2.3.0
+
+- ตั้ง Environment Secret AUTO_WEB_ADMIN_PIN เป็น PIN 6 หลักที่ไม่เดาง่ายก่อน Deploy ครั้งแรก. ไม่มี PIN ค่าเริ่มต้น. ครั้งต่อไปใช้ config เดิมและไม่ reset PIN จาก Secret.
+- ระบบสร้าง autoweb_private/ นอก public_html ผ่านบัญชี FTPS ของโดเมนทดสอบ, directory 0700 และ config.json 0600. หาก PHP open_basedir, ownership, HTTPS หรือ OpenSSL ไม่รองรับ จะไม่ผ่าน health check และไม่ activate release ใหม่.
+- PIN ใช้ PBKDF2-SHA256 600000 รอบ พร้อม salt/pepper. ล็อกทั่วระบบ 15 นาทีหลังผิด 5 ครั้ง (อาจเกิดการล็อกโดยบุคคลภายนอก). Session cookie Secure/HttpOnly/SameSite Strict, idle 30 นาที, อายุสูงสุด 8 ชั่วโมง. เปลี่ยน PIN จาก Security Center.
+- Workspace JSON เข้ารหัส AES-256-GCM, กุญแจสุ่มใน config.json แยกจาก PIN. สำรอง config.json และ workspace.json อย่างปลอดภัยนอกเว็บ; การเข้าถึง Hosting ทั้งบัญชีอาจทำให้ถอดรหัสได้. ไม่ลบ config เพื่อ reset PIN เพราะจะสูญเสียกุญแจเดิม.
+- นำเข้าข้อมูล LocalStorage เดิมจากเครื่องเดิมโดยยืนยันเมื่อ revision=0; หากมีข้อมูลแล้วให้สำรอง/นำเข้าผ่าน Backup ด้วยตนเอง. ไม่ลบข้อมูลเดิมโดยอัตโนมัติ. Export JSON เป็น plaintext.
+- บันทึกด้วย revision check และ atomic rename พร้อม backup ก่อนเขียน. หาก conflict หรือ network fail ให้ reload ก่อนบันทึกใหม่.
+- Rollback ไป release ก่อน PIN ถูกบล็อกโดย workflow ใหม่; release เก่าที่เผยแพร่แล้วและ metadata/history ยังเป็นสาธารณะ ไม่เก็บข้อมูลลับไว้ใน release. การป้องกันนี้ครอบคลุม Workspace API และ Dashboard รุ่นใหม่ ไม่ใช่ access control ทั้งโดเมน.
+- Liquid UI และ Lucide 0.468.0 แบบ local, license ใน assets/lucide-LICENSE.txt.

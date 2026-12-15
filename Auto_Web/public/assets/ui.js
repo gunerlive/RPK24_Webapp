@@ -7,7 +7,8 @@
     tasks:["รายการงาน / AI","TASKS & AI","AI development workspace","วางแผนงาน ติดตามความคืบหน้า และสร้างคำสั่งสำหรับ AI"],
     activity:["GitHub Actions","CI / CD","Deployment activity","อ่านสถานะ Workflow จาก GitHub และเปิด Logs ของโครงการ"],
     releases:["เวอร์ชัน / Rollback","VERSION CONTROL","Release center","ตรวจสอบ Changelog ประวัติการเปิดใช้งาน และเตรียม Rollback"],
-    backup:["สำรองข้อมูล","WORKSPACE BACKUP","Workspace backup","จัดเก็บและย้ายรายการโครงการในรูปแบบ JSON"]
+    backup:["สำรองข้อมูล","WORKSPACE BACKUP","Workspace backup","จัดเก็บและย้ายรายการโครงการในรูปแบบ JSON"],
+    security:["ความปลอดภัย","SECURITY","Security center","จัดการ PIN และเซสชัน"]
   };
   function route(hash){const name=String(hash||"").replace(/^#/,"");return Object.prototype.hasOwnProperty.call(ROUTES,name)?name:"overview";}
   if(typeof module==="object"&&module.exports){module.exports={ROUTES,route};return;}

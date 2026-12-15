@@ -1,31 +1,19 @@
 {
-  "version": "2.2.0",
-  "title": "Premium Developer Dashboard",
+  "version": "2.3.0",
+  "title": "Secure Liquid Dashboard",
   "date": "2026-12-15",
   "changes": [
     {
-      "type": "improved",
-      "text": "ออกแบบ Developer Console ใหม่ทั้ง Sidebar, Topbar, Dashboard และ Version Center"
+      "type": "security",
+      "text": "PIN 6 หลัก และการจำกัดการลองรหัสผิด พร้อม Session และ CSRF"
     },
     {
       "type": "added",
-      "text": "แยกหน้าตามเมนู รองรับ URL ตรงและประวัติ Back/Forward"
-    },
-    {
-      "type": "added",
-      "text": "Dark / Light Mode และ Grid / List View พร้อมบันทึกค่าการแสดงผล"
-    },
-    {
-      "type": "added",
-      "text": "แสดงสถานะโครงการ กิจกรรม Deploy ล่าสุด และ Quick Actions จากข้อมูลจริง"
+      "text": "ฐานข้อมูล JSON เข้ารหัส AES-256-GCM และนำเข้าข้อมูลเดิม"
     },
     {
       "type": "improved",
-      "text": "ปรับมือถือ การเข้าถึงด้วยคีย์บอร์ด และเลือก Repository ในหน้า CI/CD"
-    },
-    {
-      "type": "preserved",
-      "text": "รักษารายการโครงการ งาน ประวัติเวอร์ชัน และการตั้งค่า Deploy เดิม"
+      "text": "Liquid Card และ Lucide Icons พร้อม Security Center"
     }
   ]
 }

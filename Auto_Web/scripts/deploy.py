@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import sys
 import uuid
 import ftplib
@@ -21,6 +22,7 @@ OWNER = "_auto_web_owner.txt"
 OWNER_BYTES = b"RPK24_AUTO_WEB_STAGING_V1\n"
 POINTER = "current.txt"
 HISTORY = "history"
+PRIVATE = "autoweb_private"
 MANIFEST = "manifest.json"
 MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 30 * 1024 * 1024
@@ -92,7 +94,7 @@ def build_release(sha, source=None):
             raise ValueError("Release exceeds size or file count limit")
     if "index.php" not in files:
         raise ValueError("public/index.php is required")
-    files["release.json"] = json_bytes({"sha": sha, "schema": 2, **version_info()})
+    files["release.json"] = json_bytes({"sha": sha, "schema": 2, "auth": "pin-v1", **version_info()})
     manifest = json_bytes({"sha": sha, "files": {n: digest(d) for n, d in files.items()}})
     return files, manifest
 
@@ -283,6 +285,62 @@ def activate(ftp, target):
         log("PREVIOUS RELEASE: " + previous)
     return "activated"
 
+def strong_pin(pin):
+    return bool(re.fullmatch(r"[0-9]{6}", pin)) and len(set(pin)) > 1 and pin not in {
+        "123456", "654321", "012345", "543210", "123123", "121212", "112233", "000123",
+        "111222", "123321", "987654", "234567", "345678", "456789", "567890", "098765"
+    }
+
+def make_private_config(pin):
+    if not strong_pin(pin):
+        raise ValueError("Set AUTO_WEB_ADMIN_PIN to a nontrivial six-digit PIN")
+    salt = secrets.token_hex(16)
+    pepper = secrets.token_hex(32)
+    password_hash = hashlib.pbkdf2_hmac("sha256", (pin + pepper).encode("ascii"), bytes.fromhex(salt), 600000).hex()
+    return json_bytes({"owner": "RPK24_AUTO_WEB_PRIVATE_V1", "schema": 1, "rounds": 600000,
+                       "salt": salt, "pepper": pepper, "pin_hash": password_hash,
+                       "data_key": secrets.token_hex(32), "epoch": secrets.token_hex(16)})
+
+def validate_private_config(raw):
+    c = json.loads(raw)
+    if not isinstance(c, dict) or c.get("owner") != "RPK24_AUTO_WEB_PRIVATE_V1" or c.get("schema") != 1 or c.get("rounds") != 600000:
+        raise RuntimeError("Private storage is not owned by Auto_Web")
+    for name, length in (("salt", 32), ("pepper", 64), ("pin_hash", 64), ("data_key", 64), ("epoch", 32)):
+        if not isinstance(c.get(name), str) or not re.fullmatch("[a-f0-9]{" + str(length) + "}", c[name]):
+            raise RuntimeError("Private storage configuration is invalid")
+
+def provision_private(ftp, directory, login_dir, web_dir):
+    # The confirmed dedicated FTP login root is the staging domain directory.
+    # Never place the config or encrypted workspace inside public_html.
+    if directory != "public_html":
+        raise RuntimeError("Private storage requires the dedicated domain FTP root and public_html selection")
+    ftp.cwd(login_dir)
+    try:
+        if "public_html" not in names(ftp):
+            raise RuntimeError("Dedicated domain directory not verified")
+        if PRIVATE in names(ftp):
+            ftp.cwd(PRIVATE)
+            if "config.json" not in names(ftp):
+                raise RuntimeError("Existing private folder lacks configuration; review in DirectAdmin")
+            validate_private_config(ftp_read(ftp, "config.json"))
+            log("Existing private configuration preserved.")
+            return
+        config = make_private_config(os.environ.get("AUTO_WEB_ADMIN_PIN", ""))
+        ftp.mkd(PRIVATE)
+        ftp.sendcmd("SITE CHMOD 700 " + PRIVATE)
+        ftp.cwd(PRIVATE)
+        temporary = "aw-private-" + uuid.uuid4().hex + ".tmp"
+        ftp.storbinary("STOR " + temporary, io.BytesIO(config))
+        ftp.sendcmd("SITE CHMOD 600 " + temporary)
+        if ftp_read(ftp, temporary) != config:
+            raise RuntimeError("Private configuration upload failed")
+        ftp.rename(temporary, "config.json")
+        if ftp_read(ftp, "config.json") != config:
+            raise RuntimeError("Private configuration verification failed")
+        log("Private storage initialized outside public_html; no secret logged.")
+    finally:
+        ftp.cwd(web_dir)
+
 def main():
     mode = sys.argv[1]
     if mode not in {"check", "deploy", "rollback"}:
@@ -306,8 +364,10 @@ def main():
         ftp.login(os.environ["STAGING_FTPS_USERNAME"], os.environ["STAGING_FTPS_PASSWORD"])
         ftp.prot_p()
         ftp.set_pasv(True)
+        login_dir = ftp.pwd()
         if directory != ".":
             ftp.cwd(directory)
+        web_dir = ftp.pwd()
         verify_marker(ftp)
         log("Verified staging over HTTPS and protected FTPS.")
         if not select_root(ftp, create=(mode == "deploy")):
@@ -331,6 +391,7 @@ def main():
         if current and not loader_exists:
             raise RuntimeError("Active release has no bootstrap")
         if mode == "deploy":
+            provision_private(ftp, directory, login_dir, ftp.pwd())
             publish_release(ftp, target, files, manifest)
             health(target)
             verify_assets(target, manifest)
@@ -340,6 +401,9 @@ def main():
             if not loader_exists or not current:
                 raise RuntimeError("No active release to roll back from")
             verify_release(ftp, target)
+            target_meta = json.loads(ftp_read(ftp, release_prefix(target) + "/release.json"))
+            if target_meta.get("auth") != "pin-v1":
+                raise RuntimeError("Rollback to a pre-authentication release is blocked")
             health(target)
         # Create the history location before changing the active pointer.
         # A check never creates directories or writes history.
